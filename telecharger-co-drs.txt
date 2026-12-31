@@ -1,0 +1,73 @@
+# Copier l'ensemble de ce texte dans PowerShell puis appuyer sur Entree.
+& {
+    $ErrorActionPreference = 'Stop'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    $bureau = [Environment]::GetFolderPath('Desktop')
+    $racine = Join-Path $bureau 'CO-DRS'
+    $pdf = Join-Path $racine 'PDF'
+    $autres = Join-Path $racine 'Autres formats'
+    New-Item -ItemType Directory -Force -Path $pdf,$autres | Out-Null
+    $url = 'https://manub44.github.io/Le-Compagnon-du-MJ/community-catalog.js'
+    $reponse = Invoke-WebRequest -UseBasicParsing -Uri $url
+    $source = [Text.Encoding]::UTF8.GetString($reponse.RawContentStream.ToArray())
+    $catalogue = (($source -split 'const COMMUNITY_GROUPS=',2)[1]).Trim().TrimEnd(';') | ConvertFrom-Json
+    $total = @($catalogue | ForEach-Object { $_.files } | Where-Object { -not $_.unavailable }).Count
+    $i=0; $valides=0; $nonPdf=0; $echecs=0
+    $journal = Join-Path $racine 'resultats.txt'
+    "CO-DRS - $(Get-Date)" | Set-Content -Encoding UTF8 $journal
+    $office = @("$env:ProgramFiles\LibreOffice\program\soffice.exe", "${env:ProgramFiles(x86)}\LibreOffice\program\soffice.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    foreach ($g in $catalogue) {
+        $dossier = Join-Path $pdf $g.id
+        New-Item -ItemType Directory -Force -Path $dossier | Out-Null
+        foreach ($f in $g.files) {
+            if ($f.unavailable) { "INDISPONIBLE : $($f.name)" | Add-Content -Encoding UTF8 $journal; continue }
+            $i++
+            $nom = ($f.name -replace '[\\/:*?"<>|]', '_').Trim()
+            $dest = Join-Path $dossier $nom
+            Write-Host "[$i/$total] $nom" -ForegroundColor Cyan
+            try {
+                $uri = [Uri]$f.url
+                if ($uri.Scheme -ne 'https' -or $uri.Host -notin @('www.co-drs.org','co-drs.org')) { throw 'Adresse source inattendue' }
+                if (Test-Path -LiteralPath $dest) {
+                    $bytes = [IO.File]::ReadAllBytes($dest)
+                    if ($bytes.Length -ge 5 -and [Text.Encoding]::ASCII.GetString($bytes,0,5) -eq '%PDF-') { $valides++; continue }
+                }
+                $temp = Join-Path $racine ($f.id+'.part')
+                Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $temp
+                $bytes = [IO.File]::ReadAllBytes($temp)
+                if ($bytes.Length -ge 5 -and [Text.Encoding]::ASCII.GetString($bytes,0,5) -eq '%PDF-') {
+                    Move-Item -LiteralPath $temp -Destination $dest -Force
+                    $valides++
+                } elseif ($bytes.Length -ge 4 -and ($bytes[0] -eq 255 -and $bytes[1] -eq 216 -or $bytes[0] -eq 80 -and $bytes[1] -eq 75)) {
+                    $ext = if ($bytes[0] -eq 255) { '.jpg' } else { '.odt' }
+                    $original = Join-Path $autres ($f.id+'-'+[IO.Path]::GetFileNameWithoutExtension($nom)+$ext)
+                    Move-Item -LiteralPath $temp -Destination $original -Force
+                    $converted = Join-Path $dossier ([IO.Path]::GetFileNameWithoutExtension($original)+'.pdf')
+                    if ($office) {
+                        $proc = Start-Process -FilePath $office -ArgumentList @('--headless','--convert-to','pdf','--outdir',('"' + $dossier + '"'),('"' + $original + '"')) -PassThru -Wait -WindowStyle Hidden
+                        if ($proc.ExitCode -eq 0 -and (Test-Path -LiteralPath $converted)) {
+                            Move-Item -LiteralPath $converted -Destination $dest -Force
+                            $valides++
+                        } else { $nonPdf++; "AUTRE FORMAT : $original" | Add-Content -Encoding UTF8 $journal }
+                    } else { $nonPdf++; "AUTRE FORMAT : $original" | Add-Content -Encoding UTF8 $journal }
+                } else {
+                    Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+                    throw 'Le fichier recu ne contient pas de document valide.'
+                }
+            } catch {
+                $echecs++
+                "ECHEC : $nom - $($_.Exception.Message)" | Add-Content -Encoding UTF8 $journal
+                Write-Warning $_.Exception.Message
+            }
+        }
+    }
+    if ($valides -gt 0) {
+        $zip = Join-Path $bureau ('CO-DRS-PDF-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip')
+        Compress-Archive -Path (Join-Path $pdf '*') -DestinationPath $zip -CompressionLevel Optimal
+        Write-Host "ZIP cree : $zip" -ForegroundColor Green
+    }
+    Write-Host "$valides PDF ; $nonPdf autre(s) format(s) ; $echecs echec(s)."
+    Write-Host "Les fichiers sont sur ton Bureau, dans CO-DRS. Ils ne sont pas envoyes sur GitHub."
+    explorer.exe $racine
+}

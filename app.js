@@ -279,7 +279,7 @@ document.addEventListener('click',async e=>{
  case 'offline-check':{const ok=!!navigator.serviceWorker?.controller;notify(ok?'Cache installé. Teste le mode avion avant une séance.':'Hors connexion non confirmé. Ouvre l’application en ligne.');break}
  }
 });
-function showMap(m,player=false){modal(m.name,mapPreview(m,false)+'<div class="row">'+(player?btn('Retour à la scène','player-mode','','primary'):btn('Fermer','close-dialog','','primary'))+(!player&&!m.builtin?btn('Supprimer la carte','delete-map',m.id,'danger'):'')+'</div>');$('dialog').classList.add('presenter-dialog')}
+function showMap(m,player=false){modal(m.name,mapPreview(m,false)+'<div class="row">'+(player?btn('Retour à la scène','player-mode','','primary'):btn('Fermer','close-dialog','','primary'))+(mapArt(m)?'<a class="button secondary" href="'+attr(mapArt(m))+'" download="'+attr(m.id+'.webp')+'">Télécharger la carte</a>':'')+(!player&&!m.builtin?btn('Supprimer la carte','delete-map',m.id,'danger'):'')+'</div>');$('dialog').classList.add('presenter-dialog')}
 document.addEventListener('change',e=>{if(saveRoleControl(e.target))return;
  const t=e.target,c=campaign();
  if(t.id==='active-campaign'){changeCampaign(t.value);return}
