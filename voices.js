@@ -33,7 +33,62 @@ const VALBRUME_FIRST_ROLES={
 };
 function responseVoice(c,sc,ch){return roleId(ch?.voiceRole||(c.kind==='valbrume'?VALBRUME_FIRST_ROLES[sc?.title]?.choices?.[ch?.action]:null)||inferVoice(c,ch?.action))}
 function openingVoice(c,s,sc){return roleId(sc?.guide?.voiceRole||(c.kind==='valbrume'?VALBRUME_FIRST_ROLES[sc?.title]?.opening:null)||'narrator')}
-function integratedPack(){return window.MJ_RECORDED_VOICES||{clips:[],previews:{},data:{}}}
+let mergedVoicePack=null;
+function integratedPack(){
+ if(mergedVoicePack)return mergedVoicePack;
+ const old=window.MJ_RECORDED_VOICES||{clips:[],previews:{},data:{}},natural=window.MJ_NATURAL_VOICES||{clips:[],previews:{},targets:{}};
+ const preferred=new Map();
+ for(const clip of [...natural.clips,...old.clips]){
+  const key=[clip.kind,clip.role,cleanVoiceText(clip.text)].join('\u0000');
+  if(!preferred.has(key))preferred.set(key,clip);
+ }
+ mergedVoicePack={clips:[...preferred.values()],previews:{...old.previews,...natural.previews},data:old.data||{},targets:natural.targets||{}};
+ return mergedVoicePack;
+}
+function naturalClips(c){return integratedPack().clips.filter(a=>a.natural&&(a.kind==='*'||a.kind===voiceCampaignKind(c)))}
+function naturalCoverage(c){const target=integratedPack().targets;return {have:naturalClips(c).length,total:(target['*']||0)+(target[voiceCampaignKind(c)]||0)}}
+function nativeQuality(v){const n=String(v?.name||'').toLocaleLowerCase('fr');return /neural|naturel|natural|premium|enhanced|haute qualité|online|wavenet/.test(n)?4:/google|siri/.test(n)?3:/microsoft|apple/.test(n)?2:v?.localService?1:0}
+function preferredNativeVoice(role,p){
+ const vs=frenchVoices();
+ const explicit=vs.find(v=>v.voiceURI===p.voice)||vs.find(v=>v.voiceURI===store.settings.voice);
+ if(explicit)return {v:explicit,manual:true};
+ const fem=['female','spirit'].includes(role);
+ const masc=['male','elder','warrior','goblin','monster'].includes(role);
+ const voiceGender=v=>/\b(denise|sylvie|julie|hortense|audrey|amélie|amelie|céline|celine|eloise|éloïse|siwis|brigitte|vivienne)\b/i.test(v.name)?'f':/\b(henri|thomas|paul|rémy|remy|antoine|nicolas|guillaume|gilles|tom|alain)\b/i.test(v.name)?'m':'';
+ const sorted=[...vs].sort((a,b)=>{
+ const score=v=>nativeQuality(v)*10+(v.lang.toLowerCase()==='fr-fr'?4:0)+((fem&&voiceGender(v)==='f'||masc&&voiceGender(v)==='m')?6:0);
+ return score(b)-score(a);
+ });
+ return {v:sorted[0],manual:false};
+}
+let offlineVoiceBusy=false,offlineVoiceStatus='';
+async function cacheCampaignVoices(){
+ if(offlineVoiceBusy)return;
+ const c=campaign(),clips=integratedPack().clips.filter(a=>a.kind==='*'||a.kind===voiceCampaignKind(c));
+ const paths=[...new Set(clips.map(a=>a.src).filter(s=>typeof s==='string'&&s.startsWith('assets/voices')))];
+ if(!paths.length){notify('Aucun audio à télécharger.');return}
+ if(!('caches' in window)){notify('Le stockage hors connexion est indisponible.');return}
+ offlineVoiceBusy=true;let done=0,failed=0;
+ const show=()=>{offlineVoiceStatus='Téléchargement des voix : '+done+' / '+paths.length+(failed?' · '+failed+' en erreur':'');const el=$('voice-offline-status');if(el)el.textContent=offlineVoiceStatus;};
+ show();
+ try{
+  const cache=await caches.open('compagnon-mj-github-v12');
+  for(const src of paths){try{const url=new URL(src,location.href).href;if(!await cache.match(url)){const r=await fetch(url);if(!r.ok||r.redirected)throw Error('audio indisponible');await cache.put(url,r.clone());}done++;}catch{failed++;}show()}
+  offlineVoiceStatus=failed?done+' voix prêtes hors ligne ; '+failed+' n’ont pas pu être téléchargées.':done+' extraits prêts hors ligne.';
+ }catch{offlineVoiceStatus='Impossible de préparer les voix hors connexion.'}
+ offlineVoiceBusy=false;if(page==='voices')render();notify(offlineVoiceStatus);
+}
+function recordedRate(){return clamp(num(store.settings.recordedRate,1),.75,1.25)}
+function setRecordedRate(v){store.settings.recordedRate=clamp(num(v,1),.75,1.25);const a=dockPlayer();if(a){a.playbackRate=recordedRate();if('preservesPitch'in a)a.preservesPitch=true}persist()}
+function naturalVoiceView(c){
+ const cov=naturalCoverage(c);
+ return '<section class="card"><h2>Voix expressives</h2><p><strong>'+cov.have+' / '+cov.total+'</strong> textes enregistrés avec les nouvelles voix pour cette campagne.</p><p class="muted small">Les nouveaux MP3 sont prioritaires. Les autres enregistrements restent disponibles. Les phrases sans MP3 utilisent la meilleure voix française détectée sur ton appareil.</p><label class="field"><span>Vitesse des enregistrements</span><select data-recorded-rate>'+[[.75,'Très lente'],[.9,'Un peu plus lente'],[1,'Naturelle'],[1.1,'Rapide'],[1.25,'Très rapide']].map(([v,t])=>'<option value="'+v+'" '+(recordedRate()===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label><label class="check-label"><input type="checkbox" data-recorded-fallback '+(store.settings.voiceAutoFallback!==false?'checked':'')+'> Utiliser la voix du téléphone pour les textes sans MP3</label><div class="row">'+btn(offlineVoiceBusy?'Téléchargement…':'Préparer les voix hors connexion','voice-offline','','primary big',offlineVoiceBusy?'disabled':'')+'</div><p id="voice-offline-status" role="status" class="small">'+esc(offlineVoiceStatus)+'</p></section>';
+}
+function automaticImprovVoice(c,text){
+ if(c.improvVoice)return c.improvVoice;
+ const sc=scene(),found=sc?.choices?.find(q=>cleanVoiceText(q.say)===cleanVoiceText(text));
+ return found?responseVoice(c,sc,found):'narrator';
+}
 function embeddedAudio(clip){const data=clip&&integratedPack().data?.[clip.src];return data?'data:audio/mpeg;base64,'+data:''}
 function hasPhoneSpeech(){return !!window.speechSynthesis&&typeof window.speechSynthesis.speak==='function'&&typeof window.SpeechSynthesisUtterance==='function'}
 function voiceCampaignKind(c){if(c?.kind&&c.kind!=='custom')return c.kind;return /^Les Brumes de Valbrume(?:\s*\(importée\))?$/i.test(c?.name||'')?'valbrume':c?.kind}
@@ -42,13 +97,13 @@ function integratedCount(c){return integratedPack().clips.filter(a=>a.kind===voi
 
 function namedRoleControl(role,label,scope,id=''){return '<label class="field speech-role-field"><span>'+esc(label)+'</span><select data-voice-scope="'+attr(scope)+'" data-voice-target="'+attr(id)+'" aria-label="'+attr(label)+'">'+roleOptions().map(([k,n])=>'<option value="'+attr(k)+'" '+(roleId(role)===k?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label>'}
 function frenchVoices(){if(!('speechSynthesis' in window))return[];try{return window.speechSynthesis.getVoices().filter(v=>(v.lang||'').toLowerCase().startsWith('fr'))}catch{return[]}}
-function voiceList(p){const vs=frenchVoices();return '<label class="field"><span>Voix française de l’appareil</span><select data-profile-role="'+p.id+'" data-profile-key="voice"><option value="">Automatique / voix générale</option>'+vs.map(v=>'<option value="'+attr(v.voiceURI)+'" '+(p.voice===v.voiceURI?'selected':'')+'>'+esc(v.name+(v.localService?' (locale)':''))+'</option>').join('')+'</select></label>'}
+function voiceList(p){const vs=frenchVoices();return '<label class="field"><span>Voix française de l’appareil</span><select data-profile-role="'+p.id+'" data-profile-key="voice"><option value="">Automatique / voix française améliorée si disponible</option>'+vs.map(v=>'<option value="'+attr(v.voiceURI)+'" '+(p.voice===v.voiceURI?'selected':'')+'>'+esc(v.name+(v.localService?' (locale)':''))+'</option>').join('')+'</select></label>'}
 function sliderRow(p,key,label,min,max,step){const val=p[key];return '<label class="voice-slider"><span>'+esc(label)+' <strong id="voice-value-'+p.id+'-'+key+'">'+Number(val).toFixed(2)+'</strong></span><input type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+val+'" data-profile-role="'+p.id+'" data-profile-key="'+key+'" aria-label="'+attr(label+' '+p.name)+'"></label>'}
 function voicesView(){
  const c=campaign(),vs=frenchVoices(),recordings=Array.isArray(c.voiceClips)?c.voiceClips:[],pack=integratedPack(),total=Object.keys(pack.previews).length;
  return title('Voix et dialogues','Écoute les voix françaises intégrées. Les phrases enregistrées se jouent directement dans les scènes.',btn('Retour à la scène','view','play'))+
- '<div class="stack"><section class="card voice-intro"><div class="row between"><div><h2>'+total+' voix audio intégrées</h2><p class="muted">'+integratedCount(c)+' phrases audio disponibles dans cette campagne.</p></div><div class="row">'+btn('Arrêter la lecture','stop')+'</div></div><p>Les MP3 sont inclus directement dans l’application. Si la lecture ne démarre pas, appuie sur ▶ dans le lecteur audio qui s’affiche. Les phrases non enregistrées nécessitent une synthèse vocale disponible sur ton appareil.</p></section>'+
- '<div class="grid voice-grid">'+VOICE_ROLES.map(r=>{const p=profile(r.id),clip=pack.previews[r.id];return '<section class="card voice-card"><div class="row between"><div><h2>'+esc(r.name)+'</h2><p class="muted">'+esc(r.tag)+'</p></div>'+sound('Écouter',clip?.text||r.demo,'primary compact',r.id,true)+'</div><p class="voice-status">'+(clip?'● Audio intégré':'Synthèse du téléphone')+'</p><details class="voice-fallback"><summary>Réglages pour les textes non enregistrés</summary>'+voiceList(p)+sliderRow(p,'pitch','Hauteur (grave → aiguë)',.1,2,.05)+sliderRow(p,'speed','Vitesse',.5,1.5,.05)+'<div class="row">'+btn('Réinitialiser ce style','reset-voice',r.id,'secondary compact')+'</div></details></section>'}).join('')+'</div>'+
+ '<div class="stack">'+naturalVoiceView(c)+'<section class="card voice-intro"><div class="row between"><div><h2>'+total+' voix audio intégrées</h2><p class="muted">'+integratedCount(c)+' phrases audio disponibles dans cette campagne.</p></div><div class="row">'+btn('Arrêter la lecture','stop')+'</div></div><p>Les MP3 sont inclus directement dans l’application. Si la lecture ne démarre pas, appuie sur ▶ dans le lecteur audio qui s’affiche. Les phrases non enregistrées nécessitent une synthèse vocale disponible sur ton appareil.</p></section>'+
+ '<div class="grid voice-grid">'+VOICE_ROLES.map(r=>{const p=profile(r.id),clip=pack.previews[r.id];return '<section class="card voice-card"><div class="row between"><div><h2>'+esc(r.name)+'</h2><p class="muted">'+esc(r.tag)+'</p></div>'+sound('Écouter',clip?.text||r.demo,'primary compact',r.id,true)+'</div><p class="voice-status">'+(clip?.natural?'● Voix expressive enregistrée':clip?'● Audio d’origine':'Synthèse du téléphone')+'</p><details class="voice-fallback"><summary>Réglages pour les textes non enregistrés</summary>'+voiceList(p)+sliderRow(p,'pitch','Hauteur (grave → aiguë)',.1,2,.05)+sliderRow(p,'speed','Vitesse',.5,1.5,.05)+'<div class="row">'+btn('Réinitialiser ce style','reset-voice',r.id,'secondary compact')+'</div></details></section>'}).join('')+'</div>'+
  '<section class="card"><h2>Mes enregistrements</h2><p>Ajoute un autre fichier audio à une phrase de cette campagne. Ton enregistrement sera prioritaire sur les voix intégrées.</p><div class="row">'+btn('Importer un audio','attach-voice','free','primary')+'</div>'+(recordings.length?'<div class="stack recording-list">'+recordings.map(a=>'<div class="recording-item"><div><strong>'+esc(roleName(a.role))+'</strong><p>'+esc(a.text)+'</p><small>'+esc(a.name||'Enregistrement')+'</small></div><div class="row">'+sound('Écouter',a.text,'secondary compact',a.role)+btn('Retirer','remove-voice-clip',a.id,'danger compact')+'</div></div>').join('')+'</div>':'<p class="muted">Aucun enregistrement personnel dans '+esc(c.name)+'.</p>')+'<p class="small">MP3, WAV ou M4A, 500 Ko maximum par fichier personnel.</p></section>'+
  '<section class="card"><h2>Synthèse vocale de secours</h2><p>'+(!hasPhoneSpeech()?'Ce navigateur ne permet pas la synthèse des nouveaux textes. Les MP3 intégrés restent disponibles. ': '')+vs.length+' voix française'+(vs.length!==1?'s':'')+' détectée'+(vs.length!==1?'s':'')+'. Elle sert à lire les nouveaux textes qui ne possèdent pas encore d’enregistrement audio.</p>'+btn('Actualiser les voix','refresh-voices')+'</section></div>';
 }
@@ -68,7 +123,7 @@ function setSpeechScope(t){
  if(scope==='improv')c.improvVoice=role;
  persist();render();
 }
-function saveRoleControl(t){if(t.dataset.profileRole){setProfileControl(t);return true}if(t.dataset.voiceScope){setSpeechScope(t);return true}return false}
+function saveRoleControl(t){if(Object.hasOwn(t.dataset,'recordedFallback')){store.settings.voiceAutoFallback=t.checked;persist();return true}if(Object.hasOwn(t.dataset,'recordedRate')){setRecordedRate(t.value);return true}if(t.dataset.profileRole){setProfileControl(t);return true}if(t.dataset.voiceScope){setSpeechScope(t);return true}return false}
 function cleanVoiceText(t){return String(t??'').normalize('NFC').replace(/[«»]/g,'').replace(/[‘’]/g,"'").replace(/…/g,'...').trim().replace(/\s+/g,' ')}
 function safeVoiceSrc(s){return typeof s==='string'&&/^data:audio\/(?:mpeg|mp3|wav|wave|x-wav|ogg|mp4|aac|webm|x-m4a|m4a|flac);base64,[A-Za-z0-9+/=]+$/i.test(s)&&s.length<=700000?s:''}
 function voiceClip(c,text,role){const key=cleanVoiceText(text);return (Array.isArray(c?.voiceClips)?c.voiceClips:[]).find(a=>a.role===roleId(role)&&cleanVoiceText(a.text)===key&&safeVoiceSrc(a.src))}
@@ -86,10 +141,13 @@ function playSpeechPart(text,role,token,done,bypassRecording=false){
  const src=custom?safeVoiceSrc(custom.src):embeddedAudio(builtIn)||builtIn?.src;
  function nativeSpeech(){
   if(token!==voicePlayToken)return;
+  if(store.settings.voiceAutoFallback===false){notify('Cette phrase ne possède pas encore de MP3.');done();return}
   if(!hasPhoneSpeech()){notify('Cette phrase n’est pas encore enregistrée et ce navigateur ne propose pas de synthèse vocale. Essaye une voix intégrée dans le menu Voix.');done();return}
   try{
-   const p=profile(role),u=new window.SpeechSynthesisUtterance(part);u.lang='fr-FR';u.rate=clamp(num(store.settings.rate,.86)*p.speed,.5,1.5);u.pitch=p.pitch;
-   const vs=frenchVoices(),v=vs.find(v=>v.voiceURI===p.voice)||vs.find(v=>v.voiceURI===store.settings.voice)||vs.find(v=>v.localService&&v.lang==='fr-FR')||vs.find(v=>v.lang==='fr-FR')||vs[0];if(v)u.voice=v;
+   const p=profile(role),u=new window.SpeechSynthesisUtterance(part);u.lang='fr-FR';
+   const picked=preferredNativeVoice(role,p),v=picked.v;
+   u.rate=picked.manual?clamp(num(store.settings.rate,.86)*p.speed,.5,1.5):clamp(num(store.settings.rate,.86)*p.speed,.85,1.12);
+   u.pitch=picked.manual?p.pitch:clamp(p.pitch,.92,1.08);if(v)u.voice=v;
    u.onend=()=>{if(token===voicePlayToken)done()};
    u.onerror=e=>{if(token!==voicePlayToken)return;if(!['interrupted','canceled'].includes(e.error))notify('La voix du téléphone est indisponible pour ce texte non enregistré.');done()};
    window.speechSynthesis.speak(u);if(!v)notify('Aucune voix française détectée. Vérifie les réglages de ton téléphone.');
@@ -109,14 +167,14 @@ function playSpeechPart(text,role,token,done,bypassRecording=false){
   }
   a.onended=()=>{if(valid()){audioStatus('Lecture terminée.');done()}};
   a.onplaying=()=>{if(valid())audioStatus('Lecture en cours…')};a.onerror=()=>failed(a.error);
-  try{a.src=source;a.load();const promise=a.play();if(promise?.catch)promise.catch(failed)}catch(e){failed(e)}
+  try{a.src=source;a.load();a.playbackRate=recordedRate();if('preservesPitch'in a)a.preservesPitch=true;const promise=a.play();if(promise?.catch)promise.catch(failed)}catch(e){failed(e)}
  }
  start(src);
 }
 function speakVoiced(text,role='narrator',preview=false){if(!text)return;stopVoice();const token=voicePlayToken;playSpeechPart(text,role,token,()=>{},preview)}
 function speakScene(){
  const c=campaign(),s=session(),sc=scene();if(!sc)return;const g=sceneGuide(c,s,sc),full=playerText(sc,g);
- if(voiceClip(c,full,'narrator')||(!sc.guide?.voiceRole&&!voiceClip(c,sc.say,openingVoice(c,s,sc))&&!voiceClip(c,g.read,'narrator')&&integratedVoice(c,full,'narrator'))){speakVoiced(full,'narrator');return}
+ if(voiceClip(c,full,'narrator')||(!sc.guide?.voiceRole&&!voiceClip(c,sc.say,openingVoice(c,s,sc))&&!voiceClip(c,g.read,'narrator')&&!integratedVoice(c,g.read,'narrator')?.natural&&!integratedVoice(c,sc.say,openingVoice(c,s,sc))?.natural&&integratedVoice(c,full,'narrator'))){speakVoiced(full,'narrator');return}
  const opening=cleanVoiceText(sc.say||'Que faites-vous ?'),read=cleanVoiceText(g.read),items=[];
  if(read)items.push([read,'narrator']);if(opening&&opening!==read)items.push([opening,openingVoice(c,s,sc)]);if(!items.some(x=>x[0]==='Que faites-vous ?'))items.push(['Que faites-vous ?','narrator']);
  stopVoice();const token=voicePlayToken;let i=0;function next(){if(token===voicePlayToken&&i<items.length){const [t,r]=items[i++];playSpeechPart(t,r,token,next)}}next();
