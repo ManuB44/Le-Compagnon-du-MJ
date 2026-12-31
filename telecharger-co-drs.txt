@@ -3,71 +3,74 @@
     $ErrorActionPreference = 'Stop'
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $ProgressPreference = 'SilentlyContinue'
-    $bureau = [Environment]::GetFolderPath('Desktop')
-    $racine = Join-Path $bureau 'CO-DRS'
+    $racine = Join-Path ([Environment]::GetFolderPath('Desktop')) 'CO-DRS'
     $pdf = Join-Path $racine 'PDF'
+    $cartes = Join-Path $racine 'Cartes'
     $autres = Join-Path $racine 'Autres formats'
-    New-Item -ItemType Directory -Force -Path $pdf,$autres | Out-Null
-    $url = 'https://manub44.github.io/Le-Compagnon-du-MJ/community-catalog.js'
-    $reponse = Invoke-WebRequest -UseBasicParsing -Uri $url
-    $source = [Text.Encoding]::UTF8.GetString($reponse.RawContentStream.ToArray())
-    $catalogue = (($source -split 'const COMMUNITY_GROUPS=',2)[1]).Trim().TrimEnd(';') | ConvertFrom-Json
+    $archives = Join-Path $racine 'ZIP a importer'
+    New-Item -ItemType Directory -Force -Path $pdf,$cartes,$autres,$archives | Out-Null
+    $catalogueUrl = 'https://manub44.github.io/Le-Compagnon-du-MJ/community-catalog.js?v=13'
+    $src = Invoke-WebRequest -UseBasicParsing -Uri $catalogueUrl
+    $json = [Text.Encoding]::UTF8.GetString($src.RawContentStream.ToArray())
+    $catalogue = (($json -split 'const COMMUNITY_GROUPS=',2)[1]).Trim().TrimEnd(';') | ConvertFrom-Json
     $total = @($catalogue | ForEach-Object { $_.files } | Where-Object { -not $_.unavailable }).Count
-    $i=0; $valides=0; $nonPdf=0; $echecs=0
-    $journal = Join-Path $racine 'resultats.txt'
-    "CO-DRS - $(Get-Date)" | Set-Content -Encoding UTF8 $journal
-    $office = @("$env:ProgramFiles\LibreOffice\program\soffice.exe", "${env:ProgramFiles(x86)}\LibreOffice\program\soffice.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    $journal = Join-Path $racine 'resultats-V13.txt'
+    "CO-DRS V13 - $(Get-Date)" | Set-Content -Encoding UTF8 $journal
+    $i=0; $valides=0; $images=0; $nonPdf=0; $echecs=0
     foreach ($g in $catalogue) {
-        $dossier = Join-Path $pdf $g.id
-        New-Item -ItemType Directory -Force -Path $dossier | Out-Null
         foreach ($f in $g.files) {
             if ($f.unavailable) { "INDISPONIBLE : $($f.name)" | Add-Content -Encoding UTF8 $journal; continue }
             $i++
-            $nom = ($f.name -replace '[\\/:*?"<>|]', '_').Trim()
-            $dest = Join-Path $dossier $nom
+            $nom = ($f.name -replace '[\\/:*?"<>|]', '_').Trim().TrimEnd('.')
+            $base = $f.id + ' - ' + [IO.Path]::GetFileNameWithoutExtension($nom)
+            if ($base.Length -gt 120) { $base = $base.Substring(0,120) }
+            $destPdf = Join-Path $pdf ($base+'.pdf')
+            $temp = Join-Path $racine ($f.id+'.part')
             Write-Host "[$i/$total] $nom" -ForegroundColor Cyan
             try {
+                # Original public links only. Never send credentials or tokens.
                 $uri = [Uri]$f.url
-                if ($uri.Scheme -ne 'https' -or $uri.Host -notin @('www.co-drs.org','co-drs.org')) { throw 'Adresse source inattendue' }
-                if (Test-Path -LiteralPath $dest) {
-                    $bytes = [IO.File]::ReadAllBytes($dest)
-                    if ($bytes.Length -ge 5 -and [Text.Encoding]::ASCII.GetString($bytes,0,5) -eq '%PDF-') { $valides++; continue }
-                }
-                $temp = Join-Path $racine ($f.id+'.part')
-                Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $temp
-                $bytes = [IO.File]::ReadAllBytes($temp)
-                if ($bytes.Length -ge 5 -and [Text.Encoding]::ASCII.GetString($bytes,0,5) -eq '%PDF-') {
-                    Move-Item -LiteralPath $temp -Destination $dest -Force
+                if ($uri.Scheme -ne 'https' -or $uri.Host -notin @('www.co-drs.org','co-drs.org') -or -not $uri.AbsolutePath.StartsWith('/sites/default/files/')) { throw 'Adresse source inattendue' }
+                if (Test-Path -LiteralPath $destPdf) { $valides++; continue }
+                $already = @(Get-ChildItem -LiteralPath $cartes -File | Where-Object { $_.BaseName -eq $base })
+                if ($already.Count -gt 0) { $images++; continue }
+                Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $temp -MaximumRedirection 3
+                $stream = [IO.File]::OpenRead($temp)
+                try { $bytes = New-Object byte[] 16; $count = $stream.Read($bytes,0,16) } finally { $stream.Dispose() }
+                $kind = [Text.Encoding]::ASCII.GetString($bytes,0,5)
+                $ext = if ($count -ge 5 -and $kind -eq '%PDF-') { '.pdf' } elseif ($count -ge 3 -and $bytes[0] -eq 255 -and $bytes[1] -eq 216 -and $bytes[2] -eq 255) { '.jpg' } elseif ($count -ge 8 -and $bytes[0] -eq 137 -and $bytes[1] -eq 80 -and $bytes[2] -eq 78 -and $bytes[3] -eq 71) { '.png' } elseif ($count -ge 12 -and [Text.Encoding]::ASCII.GetString($bytes,0,4) -eq 'RIFF' -and [Text.Encoding]::ASCII.GetString($bytes,8,4) -eq 'WEBP') { '.webp' } elseif ($count -ge 6 -and [Text.Encoding]::ASCII.GetString($bytes,0,3) -eq 'GIF') { '.gif' } elseif ($count -ge 4 -and $bytes[0] -eq 80 -and $bytes[1] -eq 75) { if ($nom -match '\.(odt|docx|zip)$') { [IO.Path]::GetExtension($nom) } else { '.zip' } } else { '' }
+                if ($ext -eq '.pdf') {
+                    Move-Item -LiteralPath $temp -Destination $destPdf -Force
                     $valides++
-                } elseif ($bytes.Length -ge 4 -and ($bytes[0] -eq 255 -and $bytes[1] -eq 216 -or $bytes[0] -eq 80 -and $bytes[1] -eq 75)) {
-                    $ext = if ($bytes[0] -eq 255) { '.jpg' } else { '.odt' }
-                    $original = Join-Path $autres ($f.id+'-'+[IO.Path]::GetFileNameWithoutExtension($nom)+$ext)
-                    Move-Item -LiteralPath $temp -Destination $original -Force
-                    $converted = Join-Path $dossier ([IO.Path]::GetFileNameWithoutExtension($original)+'.pdf')
-                    if ($office) {
-                        $proc = Start-Process -FilePath $office -ArgumentList @('--headless','--convert-to','pdf','--outdir',('"' + $dossier + '"'),('"' + $original + '"')) -PassThru -Wait -WindowStyle Hidden
-                        if ($proc.ExitCode -eq 0 -and (Test-Path -LiteralPath $converted)) {
-                            Move-Item -LiteralPath $converted -Destination $dest -Force
-                            $valides++
-                        } else { $nonPdf++; "AUTRE FORMAT : $original" | Add-Content -Encoding UTF8 $journal }
-                    } else { $nonPdf++; "AUTRE FORMAT : $original" | Add-Content -Encoding UTF8 $journal }
-                } else {
-                    Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
-                    throw 'Le fichier recu ne contient pas de document valide.'
-                }
+                } elseif ($ext -in @('.jpg','.png','.webp','.gif')) {
+                    Move-Item -LiteralPath $temp -Destination (Join-Path $cartes ($base+$ext)) -Force
+                    $images++
+                } elseif ($ext) {
+                    Move-Item -LiteralPath $temp -Destination (Join-Path $autres ($base+$ext)) -Force
+                    $nonPdf++
+                } else { throw 'Format non reconnu : consulte la page source.' }
+                Start-Sleep -Milliseconds 250
             } catch {
                 $echecs++
                 "ECHEC : $nom - $($_.Exception.Message)" | Add-Content -Encoding UTF8 $journal
                 Write-Warning $_.Exception.Message
-            }
+            } finally { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
         }
     }
-    if ($valides -gt 0) {
-        $zip = Join-Path $bureau ('CO-DRS-PDF-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip')
-        Compress-Archive -Path (Join-Path $pdf '*') -DestinationPath $zip -CompressionLevel Optimal
-        Write-Host "ZIP cree : $zip" -ForegroundColor Green
+    # Lots inferieurs a 180 Mo, pour l'import ZIP sur tablette.
+    $files = @(Get-ChildItem -LiteralPath $pdf -File -Filter '*.pdf' | Sort-Object Name)
+    $batch = @(); $size=0; $part=1; $stamp=Get-Date -Format 'yyyyMMdd-HHmmss'
+    foreach ($file in $files) {
+        if ($file.Length -gt 64MB) { "PDF TROP GRAND POUR IMPORT : $($file.Name)" | Add-Content -Encoding UTF8 $journal; continue }
+        if ($batch.Count -gt 0 -and ($size+$file.Length) -gt 180MB) {
+            Compress-Archive -LiteralPath $batch -DestinationPath (Join-Path $archives "CO-DRS-$stamp-$part.zip") -CompressionLevel Optimal
+            $part++; $batch=@(); $size=0
+        }
+        $batch += $file.FullName; $size += $file.Length
     }
-    Write-Host "$valides PDF ; $nonPdf autre(s) format(s) ; $echecs echec(s)."
-    Write-Host "Les fichiers sont sur ton Bureau, dans CO-DRS. Ils ne sont pas envoyes sur GitHub."
+    if ($batch.Count -gt 0) { Compress-Archive -LiteralPath $batch -DestinationPath (Join-Path $archives "CO-DRS-$stamp-$part.zip") -CompressionLevel Optimal }
+    Write-Host "$valides PDF ; $images images ; $nonPdf autres ; $echecs echecs." -ForegroundColor Green
+    Write-Host "Fichiers prives dans CO-DRS sur ton Bureau, non envoyes sur GitHub."
+    Write-Host "Dans l'app : Documents > Importer des PDF ou un ZIP. Cartes > Importer une image."
     explorer.exe $racine
 }

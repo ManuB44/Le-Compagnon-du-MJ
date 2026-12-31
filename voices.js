@@ -72,7 +72,7 @@ async function cacheCampaignVoices(){
  const show=()=>{offlineVoiceStatus='Téléchargement des voix : '+done+' / '+paths.length+(failed?' · '+failed+' en erreur':'');const el=$('voice-offline-status');if(el)el.textContent=offlineVoiceStatus;};
  show();
  try{
-  const cache=await caches.open('compagnon-mj-github-v12');
+  const cache=await caches.open('compagnon-mj-voices-v1');
   for(const src of paths){try{const url=new URL(src,location.href).href;if(!await cache.match(url)){const r=await fetch(url);if(!r.ok||r.redirected)throw Error('audio indisponible');await cache.put(url,r.clone());}done++;}catch{failed++;}show()}
   offlineVoiceStatus=failed?done+' voix prêtes hors ligne ; '+failed+' n’ont pas pu être téléchargées.':done+' extraits prêts hors ligne.';
  }catch{offlineVoiceStatus='Impossible de préparer les voix hors connexion.'}

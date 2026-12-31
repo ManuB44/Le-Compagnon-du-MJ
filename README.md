@@ -7,6 +7,8 @@ Assistant numérique en français pour maîtres du jeu : campagnes, one-shots or
 - Ouvrir le site GitHub Pages du dépôt. Aucune connexion requise.
 - Les campagnes et préférences sont enregistrées localement. Les sauvegardes JSON permettent le transfert d'un appareil à l'autre.
 - Dans Documents, consulter les liens officiels CO-DRS ou importer des PDF et archives ZIP de PDF. Les fichiers privés et leurs textes sont traités localement. Les fichiers privés sont stockés dans IndexedDB sur l'appareil, jamais ajoutés au dépôt. Conserver les originaux et réimporter les PDF si le stockage du navigateur est effacé.
+- Le menu CO-DRS indexe les titres et liens des références publiques COF V1 (règles, voies, capacités, bestiaire et équipement). Les favoris sont propres à la campagne active. Les fiches de créatures préparées à partir de cet index doivent être complétées d’après la source avant un combat.
+- Documents recense aussi les écrans du MJ, les fiches de personnages et les cartes communautaires, avec filtre par univers. Les liens ne garantissent pas la disponibilité permanente de chaque fichier. Le téléchargement PowerShell récupère les originaux directement auprès de CO-DRS, pour un usage privé.
 - Les documents CO-DRS restent la propriété de leurs auteurs respectifs ; ce dépôt contient uniquement les métadonnées et les liens publics vers les sources. Aucune copie des PDF personnels, de leur texte ou de leurs pages n'est publiée.
 - Les contenus de jeu originaux sont distincts des ouvrages de référence. Les voix enregistrées correspondent aux phrases prédéfinies ; les autres textes utilisent les voix proposées par le navigateur. Les PDF privés ne sont lus qu’avec les voix françaises locales de l’appareil.
 
