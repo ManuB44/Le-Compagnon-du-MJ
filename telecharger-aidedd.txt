@@ -1,0 +1,74 @@
+# Copier l'ensemble de ce texte dans PowerShell puis appuyer sur Entree.
+& {
+    $ErrorActionPreference = 'Stop'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    $racine = Join-Path ([Environment]::GetFolderPath('Desktop')) 'AideDD'
+    $editions = @{ '2014'='D&D 2014'; '2024'='D&D 2024'; 'commun'='Ressources communes' }
+    foreach ($ed in $editions.Values) {
+        foreach ($type in @('PDF','Cartes','Autres formats','ZIP a importer')) {
+            New-Item -ItemType Directory -Force -Path (Join-Path (Join-Path $racine $ed) $type) | Out-Null
+        }
+    }
+    $catalogueUrl = 'https://manub44.github.io/Le-Compagnon-du-MJ/aidedd-reference-data.js?v=14'
+    $reponse = Invoke-WebRequest -UseBasicParsing -Uri $catalogueUrl
+    $texte = [Text.Encoding]::UTF8.GetString($reponse.RawContentStream.ToArray())
+    $catalogue = (($texte -split 'const AIDEDD_REFERENCE=',2)[1]).Trim().TrimEnd(';') | ConvertFrom-Json
+    $fichiers = @($catalogue | Where-Object { $_.kind -in @('image','download') })
+    $journal = Join-Path $racine 'resultats.txt'
+    "AideDD - $(Get-Date)" | Set-Content -Encoding UTF8 $journal
+    $i=0; $valides=0; $images=0; $autres=0; $echecs=0
+    foreach ($f in $fichiers) {
+        $i++
+        $nom = ($f.title -replace '[\\/:*?"<>|]', '_').Trim().TrimEnd('.')
+        if ($nom.Length -gt 100) { $nom=$nom.Substring(0,100) }
+        $base = $f.id + ' - ' + $nom
+        $dossier = Join-Path $racine $editions[$f.edition]
+        $temp = Join-Path $racine ($f.id+'.part')
+        Write-Host "[$i/$($fichiers.Count)] $nom" -ForegroundColor Cyan
+        try {
+            $uri = [Uri]$f.url
+            if ($uri.Scheme -ne 'https' -or $uri.Host -ne 'www.aidedd.org' -or (($f.kind -eq 'image') -and -not $uri.AbsolutePath.StartsWith('/assets/adj/')) -or (($f.kind -eq 'download') -and $uri.AbsolutePath -ne '/download.php')) { throw 'Adresse source inattendue' }
+            $deja = @(Get-ChildItem -LiteralPath $dossier -Recurse -File | Where-Object { $_.BaseName -eq $base })
+            if ($deja.Count -gt 0) { continue }
+            Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $temp -MaximumRedirection 3
+            $stream = [IO.File]::OpenRead($temp)
+            try { $bytes=New-Object byte[] 16; $count=$stream.Read($bytes,0,16) } finally { $stream.Dispose() }
+            $ext = if ($count -ge 5 -and [Text.Encoding]::ASCII.GetString($bytes,0,5) -eq '%PDF-') { '.pdf' } elseif ($count -ge 3 -and $bytes[0] -eq 255 -and $bytes[1] -eq 216 -and $bytes[2] -eq 255) { '.jpg' } elseif ($count -ge 8 -and $bytes[0] -eq 137 -and $bytes[1] -eq 80 -and $bytes[2] -eq 78 -and $bytes[3] -eq 71) { '.png' } elseif ($count -ge 12 -and [Text.Encoding]::ASCII.GetString($bytes,0,4) -eq 'RIFF' -and [Text.Encoding]::ASCII.GetString($bytes,8,4) -eq 'WEBP') { '.webp' } elseif ($count -ge 6 -and [Text.Encoding]::ASCII.GetString($bytes,0,3) -eq 'GIF') { '.gif' } elseif ($count -ge 4 -and $bytes[0] -eq 80 -and $bytes[1] -eq 75) { '.zip' } else { '' }
+            if ($ext -eq '.pdf') {
+                Move-Item -LiteralPath $temp -Destination (Join-Path (Join-Path $dossier 'PDF') ($base+$ext)) -Force
+                $valides++
+            } elseif ($ext -in @('.jpg','.png','.webp','.gif')) {
+                Move-Item -LiteralPath $temp -Destination (Join-Path (Join-Path $dossier 'Cartes') ($base+$ext)) -Force
+                $images++
+            } elseif ($ext -eq '.zip') {
+                Move-Item -LiteralPath $temp -Destination (Join-Path (Join-Path $dossier 'Autres formats') ($base+$ext)) -Force
+                $autres++
+            } else { throw 'Fichier non reconnu : consulte la page source.' }
+            Start-Sleep -Milliseconds 350
+        } catch {
+            $echecs++
+            "ECHEC : $nom - $($_.Exception.Message)" | Add-Content -Encoding UTF8 $journal
+            Write-Warning $_.Exception.Message
+        } finally { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    }
+    # Un lot PDF par edition, decoupe si necessaire pour l'import tablette.
+    foreach ($ed in $editions.Values) {
+        $dossier = Join-Path $racine $ed
+        $files = @(Get-ChildItem -LiteralPath (Join-Path $dossier 'PDF') -File -Filter '*.pdf' | Sort-Object Name)
+        $batch=@(); $size=0; $part=1; $stamp=Get-Date -Format 'yyyyMMdd-HHmmss'
+        $archives=Join-Path $dossier 'ZIP a importer'
+        foreach ($file in $files) {
+            if ($file.Length -gt 64MB) { "PDF TROP GRAND POUR IMPORT : $($file.Name)" | Add-Content -Encoding UTF8 $journal; continue }
+            if ($batch.Count -gt 0 -and ($size+$file.Length) -gt 180MB) {
+                Compress-Archive -LiteralPath $batch -DestinationPath (Join-Path $archives "AideDD-$stamp-$part.zip") -CompressionLevel Optimal
+                $part++; $batch=@(); $size=0
+            }
+            $batch += $file.FullName; $size += $file.Length
+        }
+        if ($batch.Count -gt 0) { Compress-Archive -LiteralPath $batch -DestinationPath (Join-Path $archives "AideDD-$stamp-$part.zip") -CompressionLevel Optimal }
+    }
+    Write-Host "$valides PDF ; $images images ; $autres autres ; $echecs echecs." -ForegroundColor Green
+    Write-Host "Fichiers prives dans AideDD sur le Bureau. Ne les ajoute pas au depot GitHub."
+    explorer.exe $racine
+}

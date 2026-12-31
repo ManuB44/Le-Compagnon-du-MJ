@@ -12,6 +12,12 @@ Assistant numérique en français pour maîtres du jeu : campagnes, one-shots or
 - Les documents CO-DRS restent la propriété de leurs auteurs respectifs ; ce dépôt contient uniquement les métadonnées et les liens publics vers les sources. Aucune copie des PDF personnels, de leur texte ou de leurs pages n'est publiée.
 - Les contenus de jeu originaux sont distincts des ouvrages de référence. Les voix enregistrées correspondent aux phrases prédéfinies ; les autres textes utilisent les voix proposées par le navigateur. Les PDF privés ne sont lus qu’avec les voix françaises locales de l’appareil.
 
+## Bibliothèque AideDD (V14)
+- Références françaises issues des listes et filtres publics d'AideDD : D&D 2014 (5.0), D&D 2024 (5.5) et aides communes.
+- Les favoris et brouillons de monstres sont réservés aux campagnes D&D de l'édition correspondante. Le mode combat du Compagnon reste un outil de suivi générique, pas un moteur complet des règles D&D.
+- Les cartes et PDF restent chez leurs auteurs ; le fichier de commandes télécharge les fichiers publics sur l'ordinateur de l'utilisateur. Aucun ouvrage, texte de règles complet ou illustration AideDD n'est recopié dans le dépôt.
+- Vérifier les règles et la disponibilité sur https://www.aidedd.org/ ; les liens sources peuvent changer.
+
 ## Publication
 
 Dans Settings > Pages, choisir Deploy from a branch, branche main et dossier / (root), puis Save.

@@ -9,7 +9,7 @@
     $autres = Join-Path $racine 'Autres formats'
     $archives = Join-Path $racine 'ZIP a importer'
     New-Item -ItemType Directory -Force -Path $pdf,$cartes,$autres,$archives | Out-Null
-    $catalogueUrl = 'https://manub44.github.io/Le-Compagnon-du-MJ/community-catalog.js?v=13'
+    $catalogueUrl = 'https://manub44.github.io/Le-Compagnon-du-MJ/community-catalog.js?v=14'
     $src = Invoke-WebRequest -UseBasicParsing -Uri $catalogueUrl
     $json = [Text.Encoding]::UTF8.GetString($src.RawContentStream.ToArray())
     $catalogue = (($json -split 'const COMMUNITY_GROUPS=',2)[1]).Trim().TrimEnd(';') | ConvertFrom-Json

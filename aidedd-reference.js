@@ -1,0 +1,37 @@
+'use strict';
+// Separate reference catalogue. AideDD remains the source of the full text and images.
+let aideddEdition='2024',aideddCategory='Tous',aideddSearch='',aideddLimit=48;
+const AIDEDD_CATS=['Tous','Mes favoris','Règles','Monstres','Sorts','Objets magiques','Dons','Manifestations occultes','Classes et spécialisations','Origines et historiques','Équipement','Scénarios','Cartes et battlemaps','Cartes interactives','Personnages pré-tirés','Fiches de personnages','Écrans du MJ','Aides de jeu','Conseils du MJ','Outils du MJ','Téléchargements','Univers et lieux','Livres et suppléments','Herbes (jeu)','Poisons (jeu)'];
+const AIDEDD_EDS={'2014':'D&D 2014 (5.0)','2024':'D&D 2024 (5.5)','commun':'Ressources communes','Tous':'Les deux éditions'};
+const AIDEDD_SEARCH_INDEX=AIDEDD_REFERENCE.map(r=>docNorm([r.title,r.category,r.detail,AIDEDD_EDS[r.edition]].join(' ')));
+function aideddCampaignEdition(c=campaign()){
+ const s=docNorm(c.system);
+ if(!(/\bd d\b|\bdd\b|dungeons and dragons|donjons et dragons|dungeons dragons|donjons dragons/.test(s)))return '';
+ if(/\b2014\b|\b5 0\b/.test(s))return '2014';
+ if(/\b2024\b|\b5 5\b/.test(s))return '2024';
+ return ''
+}
+function aideddCanUse(r){const ed=aideddCampaignEdition();return !!ed&&(r.edition==='commun'||r.edition===ed)}
+function aideddSaved(){const c=campaign();return Array.isArray(c.aideddLinks)?c.aideddLinks:[]}
+function aideddFavoritesButton(r){if(!aideddCanUse(r))return '';const saved=aideddSaved().includes(r.id);return btn(saved?'★ Dans ma campagne':'☆ Ajouter à ma campagne','aidedd-favorite',r.id,saved?'primary compact':'secondary compact','aria-pressed="'+saved+'"')}
+function aideddToggleFavorite(id){const r=AIDEDD_REFERENCE.find(x=>x.id===id);if(!r||!aideddCanUse(r))return;const c=campaign(),f=aideddSaved();c.aideddLinks=f.includes(id)?f.filter(x=>x!==id):[...f,id];persist();render()}
+function aideddOpen(cat='Tous'){aideddEdition=aideddCampaignEdition()||'2024';aideddCategory=AIDEDD_CATS.includes(cat)?cat:'Tous';aideddSearch='';aideddLimit=48;showPage('aidedd')}
+function aideddSetEdition(ed){if(!(ed in AIDEDD_EDS))return;aideddEdition=ed;aideddLimit=48;render()}
+function aideddSetCategory(cat){if(!AIDEDD_CATS.includes(cat))return;aideddCategory=cat;aideddLimit=48;render()}
+function aideddNewCampaign(ed){if(!['2014','2024'].includes(ed))return;editorCampaign(undefined,'D&D '+ed+(ed==='2014'?' (5.0)':' (5.5)'))}
+function aideddCreature(id){const r=AIDEDD_REFERENCE.find(x=>x.id===id&&x.category==='Monstres'&&x.detail.includes('FD '));if(r&&aideddCanUse(r))editorMonster('new',{name:r.title,source:r.url})}
+function aideddResourceCard(r){
+ const isImage=r.kind==='image',download=r.kind==='download',creature=r.category==='Monstres'&&r.detail.includes('FD ');
+ return '<article class="card co-ref-card"><span class="muted small">'+esc(AIDEDD_EDS[r.edition])+' · '+esc(r.category)+'</span><h2>'+esc(r.title)+'</h2>'+(r.detail?'<p class="small">'+esc(r.detail)+'</p>':'')+'<div class="row">'+docExternal(r.url,isImage?'Ouvrir la carte':download?'Télécharger sur AideDD':'Ouvrir la fiche','primary')+(r.source&&(isImage||download)?docExternal(r.source,'Page source'):'')+(aideddCanUse(r)&&creature?btn('Préparer le monstre','aidedd-creature',r.id):'')+(aideddCanUse(r)&&isImage?btn('Importer une carte téléchargée','upload-map'):'')+(download?btn('Importer un PDF téléchargé','doc-import'):'')+aideddFavoritesButton(r)+'</div></article>'
+}
+function aideddView(){
+ const c=campaign(),active=aideddCampaignEdition(c),favs=new Set(aideddSaved()),q=docNorm(aideddSearch).split(' ').filter(Boolean);
+ const matches=AIDEDD_REFERENCE.filter((r,i)=>(aideddEdition==='Tous'||r.edition===aideddEdition||(aideddEdition!=='commun'&&r.edition==='commun'))&&(aideddCategory==='Tous'||(aideddCategory==='Mes favoris'?favs.has(r.id)&&aideddCanUse(r):r.category===aideddCategory))&&q.every(w=>AIDEDD_SEARCH_INDEX[i].includes(w)));
+ return title('AideDD : Donjons & Dragons','Références françaises · D&D 2014 et D&D 2024',docExternal('https://www.aidedd.org/','Site AideDD'))+
+ '<section class="card"><div class="row">'+btn('+ Campagne D&D 2014','aidedd-new','2014','secondary')+btn('+ Campagne D&D 2024','aidedd-new','2024','primary')+'</div><p class="small">'+(active?'Campagne active : <strong>'+esc(c.name)+'</strong> · '+esc(AIDEDD_EDS[active])+'<br>Les favoris et imports de monstres sont réservés à cette édition.':'Pour préparer un monstre ou ajouter des favoris, crée ou sélectionne une campagne D&D de l’édition voulue. Tes campagnes COF restent indépendantes.')+'</p></section>'+
+ '<section class="card document-filters"><label class="field"><span>Édition</span><select id="aidedd-edition">'+Object.keys(AIDEDD_EDS).map(k=>'<option value="'+attr(k)+'" '+(k===aideddEdition?'selected':'')+'>'+esc(AIDEDD_EDS[k])+'</option>').join('')+'</select></label><div class="row">'+['Règles','Monstres','Sorts','Scénarios','Cartes et battlemaps','Mes favoris'].map(k=>btn(k,'aidedd-category',k,k===aideddCategory?'primary':'secondary','aria-pressed="'+(k===aideddCategory)+'"')).join('')+'</div><label class="field"><span>Catégorie</span><select id="aidedd-category">'+AIDEDD_CATS.map(k=>'<option value="'+attr(k)+'" '+(k===aideddCategory?'selected':'')+'>'+esc(k)+'</option>').join('')+'</select></label><label class="field"><span>Chercher</span><input id="aidedd-search" value="'+attr(aideddSearch)+'" placeholder="Ex. : gobelin, soins, auberge, scénario"></label><p class="muted small" aria-live="polite">'+matches.length+' résultat(s) sur '+AIDEDD_REFERENCE.length+' références</p><details class="codrs-pc-help"><summary>Télécharger les cartes et documents sur Windows</summary><p class="small">Copie les commandes dans PowerShell. Les fichiers sont téléchargés auprès d’AideDD dans un dossier privé sur ton Bureau, sans être publiés.</p><a class="button secondary" href="telecharger-aidedd.txt" download="telecharger-aidedd.txt">Télécharger les commandes PowerShell</a></details></section>'+
+ (matches.length?'<div class="grid community-grid">'+matches.slice(0,aideddLimit).map(aideddResourceCard).join('')+'</div>':empty(aideddCategory==='Mes favoris'?'Aucun favori pour cette campagne et cette édition.':'Aucune référence trouvée.',btn('Toutes les catégories','aidedd-category','Tous','primary')))+
+ (matches.length>aideddLimit?'<div class="row" style="margin-top:16px">'+btn('Afficher 48 références supplémentaires','aidedd-more','','primary big')+'</div>':'')+
+ '<section class="card doc-notice"><p>Les titres et liens sont indexés ; les textes, cartes et fiches complètes restent chez AideDD et leurs auteurs. Les documents téléchargés ou importés restent sur ton appareil. Les pages sources nécessitent Internet.</p></section>'
+}
+function aideddRulesEntryView(){const ed=aideddCampaignEdition();return title('Règles D&D',AIDEDD_EDS[ed],btn('Ouvrir AideDD','aidedd-open','Règles','primary big'))+'<section class="card"><h2>Choisir une référence</h2><div class="row">'+['Règles','Sorts','Monstres','Dons','Classes et spécialisations','Objets magiques','Équipement','Écrans du MJ'].map(k=>btn(k,'aidedd-open',k,'secondary')).join('')+'</div><p class="small">Vérifie les règles de ton édition. Le calculateur de dés et le suivi de combat restent des outils génériques : ne leur applique pas les règles de COF.</p></section>'+ '<section class="card"><h2>Mes règles PDF</h2>'+btn('Importer mes règles PDF','doc-import','','primary big')+'</section>'}
